@@ -1,0 +1,36 @@
+services:
+  litellm:
+    image: ghcr.io/berriai/litellm:v1.83.14-stable.patch.3
+    container_name: litellm
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      STORE_MODEL_IN_DB: "True"      # allow adding models from the Admin UI
+      TZ: Asia/Bangkok
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+    ports:
+      - "127.0.0.1:4000:4000"        # localhost; public via Traefik at https://litellm.app.steamkid.ai
+    networks:
+      - pgnet                        # reaches DB at postgres:5432
+      - public
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=public
+      - traefik.http.routers.litellm.rule=Host(`litellm.app.steamkid.ai`)
+      - traefik.http.routers.litellm.entrypoints=websecure
+      - traefik.http.routers.litellm.tls.certresolver=inhdy-public
+      - traefik.http.services.litellm.loadbalancer.server.port=4000
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+networks:
+  pgnet:
+    external: true
+  public:
+    external: true
