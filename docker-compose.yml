@@ -1,24 +1,39 @@
+name: litellm
+
 services:
   litellm:
     image: ghcr.io/berriai/litellm:v1.83.14-stable.patch.3
     container_name: litellm
     restart: unless-stopped
-    env_file: .env
     environment:
       STORE_MODEL_IN_DB: "True"      # allow adding models from the Admin UI
       TZ: Asia/Bangkok
+      # secrets: GitHub Secrets in CI, or .env when running by hand on the server
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?LITELLM_MASTER_KEY is required}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:?LITELLM_SALT_KEY is required}
+      UI_USERNAME: ${UI_USERNAME:?UI_USERNAME is required}
+      UI_PASSWORD: ${UI_PASSWORD:?UI_PASSWORD is required}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     command: ["--config", "/app/config.yaml", "--port", "4000"]
-    volumes:
-      - ./config.yaml:/app/config.yaml:ro
+    # config.yaml is copied into the container (not bind-mounted) so deploys over
+    # DOCKER_HOST=ssh:// work; the caller passes its content in LITELLM_CONFIG
+    configs:
+      - source: litellm_config
+        target: /app/config.yaml
     ports:
-      - "127.0.0.1:4000:4000"        # localhost; public via Traefik at https://litellm.app.steamkid.ai
+      - "127.0.0.1:4000:4000"        # localhost; public via Traefik at https://litellm.app.inhdy.com
     networks:
       - pgnet                        # reaches DB at postgres:5432
       - public
     labels:
+      # changing config content alone does not recreate the container; this hash does
+      - litellm.config-sha=${LITELLM_CONFIG_SHA:?LITELLM_CONFIG_SHA is required}
       - traefik.enable=true
       - traefik.docker.network=public
-      - traefik.http.routers.litellm.rule=Host(`litellm.app.steamkid.ai`)
+      - traefik.http.routers.litellm.rule=Host(`litellm.app.inhdy.com`)
       - traefik.http.routers.litellm.entrypoints=websecure
       - traefik.http.routers.litellm.tls.certresolver=inhdy-public
       - traefik.http.services.litellm.loadbalancer.server.port=4000
@@ -28,6 +43,10 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
+
+configs:
+  litellm_config:
+    environment: LITELLM_CONFIG
 
 networks:
   pgnet:

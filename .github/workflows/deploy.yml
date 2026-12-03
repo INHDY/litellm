@@ -1,0 +1,62 @@
+name: deploy
+
+# This repo has no code of its own: it runs the official LiteLLM image,
+# so there is no build job, only deploy.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docker-compose.yml'
+      - 'config.yaml'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:   # run by hand from the Actions tab, e.g. after changing a secret
+
+permissions:
+  contents: read
+
+jobs:
+  # ===========================================
+  # Deploy: run docker compose on the server over SSH (DOCKER_HOST=ssh://)
+  # ===========================================
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency: { group: deploy, cancel-in-progress: false }
+    environment: { name: production, url: "https://litellm.app.inhdy.com" }
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      # every ${VAR} in docker-compose.yml must be listed here
+      UI_USERNAME: ${{ vars.UI_USERNAME }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
+      LITELLM_SALT_KEY: ${{ secrets.LITELLM_SALT_KEY }}
+      UI_PASSWORD: ${{ secrets.UI_PASSWORD }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          printf 'Host *\n  IdentityFile ~/.ssh/id_deploy\n' > ~/.ssh/config
+
+      - name: Deploy
+        env:
+          DOCKER_HOST: ssh://${{ vars.DEPLOY_HOST }}
+        run: |
+          export LITELLM_CONFIG="$(cat config.yaml)"
+          export LITELLM_CONFIG_SHA="$(sha256sum config.yaml | cut -c1-12)"
+          echo "Step 1: Pulling image on ${DEPLOY_HOST}..."
+          docker compose pull
+          echo "Step 2: Starting services..."
+          docker compose up -d --no-build --wait --wait-timeout 300 --remove-orphans
+          docker compose ps
+          echo "Step 3: Removing unused images..."
+          docker image prune -f
+          echo "URLs:"
+          echo "  - API:      https://litellm.app.inhdy.com"
+          echo "  - Admin UI: https://litellm.app.inhdy.com/ui/"
